@@ -1,26 +1,35 @@
 {
-  "version": 1,
-  "updated": "2026-09-21",
+  "version": 2,
+  "updated": "2026-11-27",
   "profiles": [
     {
       "id": "entes-energy-meter",
       "name": "Entes energy meter",
       "vendor": "Entes",
+      "model": "ES-32LS",
+      "version": "2.0.0",
       "description": "Three-phase energy/power meter (Modbus-RTU).",
+      "registers": 8,
       "file": "profiles/entes-energy-meter.json"
     },
     {
       "id": "ksb-calio-40-80",
       "name": "KSB Calio 40-80",
       "vendor": "KSB",
-      "description": "KSB Calio 40-80 smart circulator pump (Modbus-RTU).",
+      "model": "Calio 40-80",
+      "version": "2.0.0",
+      "description": "KSB Calio 40-80 smart circulator pump (Modbus-RTU). Register map verified against the datasheet (Table 22); 8 data bits, EVEN parity, 1 stop bit, factory address 17.",
+      "registers": 16,
       "file": "profiles/ksb-calio-40-80.json"
     },
     {
       "id": "XY-MD02",
-      "name": "XY-MD02 temperature / humidity",
+      "name": "XY-MD02 temp / hum",
       "vendor": "generic",
+      "model": "XY-MD02 (SHT20)",
+      "version": "2.0.0",
       "description": "SHT20-based temperature + humidity sensor (Modbus-RTU).",
+      "registers": 2,
       "file": "profiles/XY-MD02.json"
     }
   ]

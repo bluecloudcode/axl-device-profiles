@@ -1,70 +1,45 @@
 #!/usr/bin/env node
 'use strict';
-// Self-contained catalog validator (no dependency on the node-red package) so this
-// directory can live as its own repo. Checks that:
-//   - index.json is well-formed and every entry points at an existing file
-//   - every profile file is valid per the device-profile schema
-//   - each profile's own "id" matches its index entry
-// Exit non-zero on any problem (used by CI on pull requests).
+// The catalog's own check. Every profiles/<id>.json must be a valid device profile - by
+// the SAME rules file the Node-RED runtime and the editor use (editor/registers.js) - and
+// be named after its id. index.json is not written by hand: it is built from the
+// profile files.
+//
+//   node validate.js                 check the profiles; say whether index.json is current
+//   node validate.js --write-index   also rewrite index.json from the profile files
+//
+// Exit non-zero on an invalid profile (used by CI on pull requests).
 const fs = require('fs');
 const path = require('path');
+const { validateProfile } = require('./editor/registers.js');
 
-const ROOT = __dirname;
-
-// mirror of lib/profiles.js validateProfile (kept in sync intentionally - this repo
-// must validate standalone). If the schema changes, update both.
-function validateProfile(p) {
-    if (!p || typeof p !== 'object') return 'not an object';
-    if (!p.id || typeof p.id !== 'string') return 'missing "id"';
-    if (!Array.isArray(p.reads) || !p.reads.length) return 'needs a non-empty "reads" array';
-    for (const r of p.reads) {
-        if (!r.key) return 'a read is missing "key"';
-        if (r.fc !== 3 && r.fc !== 4) return 'read "' + r.key + '": fc must be 3 or 4';
-        if (!(r.address >= 0) || !(r.quantity >= 1)) return 'read "' + r.key + '": needs address and quantity';
-        if (!Array.isArray(r.decode)) return 'read "' + r.key + '": missing "decode"';
-    }
-    if (p.commands && typeof p.commands === 'object') {
-        for (const name in p.commands) {
-            const c = p.commands[name];
-            if (c.fc !== 6 && c.fc !== 16) return 'command "' + name + '": fc must be 6 or 16';
-            if (!(c.address >= 0)) return 'command "' + name + '": needs address';
-        }
-    }
-    return null;
-}
-
+const ROOT = __dirname, DIR = path.join(ROOT, 'profiles'), INDEX = path.join(ROOT, 'index.json');
+const write = process.argv.indexOf('--write-index') >= 0;
 function fail(msg) { console.error('✗ ' + msg); process.exitCode = 1; }
 
-let index;
-try { index = JSON.parse(fs.readFileSync(path.join(ROOT, 'index.json'), 'utf8')); }
-catch (e) { fail('index.json: ' + e.message); process.exit(1); }
-
-const entries = Array.isArray(index) ? index : (index.profiles || []);
-if (!entries.length) fail('index.json has no profiles');
-
-const seen = new Set();
-for (const e of entries) {
-    if (!e.id) { fail('an index entry is missing "id"'); continue; }
-    if (seen.has(e.id)) fail('duplicate id in index: ' + e.id);
-    seen.add(e.id);
-    if (!e.file) { fail(e.id + ': index entry missing "file"'); continue; }
-    const fp = path.join(ROOT, e.file);
+const entries = [];
+for (const f of fs.readdirSync(DIR).filter((x) => /\.json$/i.test(x)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))) {
     let p;
-    try { p = JSON.parse(fs.readFileSync(fp, 'utf8')); }
-    catch (err) { fail(e.id + ': cannot read ' + e.file + ' (' + err.message + ')'); continue; }
+    try { p = JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8')); } catch (e) { fail('profiles/' + f + ': not valid JSON (' + e.message + ')'); continue; }
     const err = validateProfile(p);
-    if (err) { fail(e.id + ' (' + e.file + '): ' + err); continue; }
-    if (p.id !== e.id) { fail(e.id + ': profile id "' + p.id + '" does not match index entry'); continue; }
-    console.log('✓ ' + e.id + '  (' + e.file + ')');
+    if (err) { fail('profiles/' + f + ': ' + err); continue; }
+    if (p.id + '.json' !== f) { fail('profiles/' + f + ': the file must be named after its id ("' + p.id + '.json")'); continue; }
+    const e = { id: p.id, name: p.name || p.id };
+    for (const k of ['vendor', 'model', 'version', 'description']) if (p[k]) e[k] = p[k];
+    e.registers = p.registers.length;
+    e.file = 'profiles/' + f;
+    entries.push(e);
+    console.log('✓ ' + p.id + '  (' + p.registers.length + ' registers)');
 }
+if (process.exitCode) { console.error('\nCatalog validation FAILED'); process.exit(); }
+if (!entries.length) { fail('no profiles'); process.exit(); }
 
-// warn about orphan profile files not referenced by the index
-try {
-    const referenced = new Set(entries.map((e) => e.file && path.basename(e.file)));
-    for (const f of fs.readdirSync(path.join(ROOT, 'profiles')).filter((f) => /\.json$/i.test(f))) {
-        if (!referenced.has(f)) console.warn('! profiles/' + f + ' is not listed in index.json');
-    }
-} catch (e) { /* no profiles dir */ }
-
-if (process.exitCode) { console.error('\nCatalog validation FAILED'); }
-else { console.log('\nCatalog OK - ' + entries.length + ' profiles'); }
+// index.json: { version, updated, profiles: [...] } - "updated" only moves when the list does
+let old = null;
+try { old = JSON.parse(fs.readFileSync(INDEX, 'utf8')); } catch (e) { /* missing or broken: rewritten */ }
+const same = old && JSON.stringify(old.profiles) === JSON.stringify(entries) && old.version === 2;
+if (same) console.log('\nCatalog OK - ' + entries.length + ' profiles, index.json is current');
+else if (write) {
+    fs.writeFileSync(INDEX, JSON.stringify({ version: 2, updated: new Date().toISOString().slice(0, 10), profiles: entries }, null, 2) + '\n');
+    console.log('\nCatalog OK - ' + entries.length + ' profiles, index.json rewritten');
+} else console.log('\nCatalog OK - ' + entries.length + ' profiles. index.json is not current: it is rebuilt on main (node validate.js --write-index)');

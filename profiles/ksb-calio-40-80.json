@@ -1,102 +1,29 @@
 {
+  "format": 2,
   "id": "ksb-calio-40-80",
   "name": "KSB Calio 40-80",
   "vendor": "KSB",
-  "version": "1.1.0",
+  "model": "Calio 40-80",
+  "version": "2.0.0",
   "description": "KSB Calio 40-80 smart circulator pump (Modbus-RTU). Register map verified against the datasheet (Table 22); 8 data bits, EVEN parity, 1 stop bit, factory address 17.",
-  "reads": [
-    {
-      "key": "monitor",
-      "fc": 3,
-      "address": 2000,
-      "quantity": 15,
-      "decode": [
-        { "field": "errorVector", "offset": 0, "type": "hex" },
-        {
-          "field": "errors",
-          "offset": 0,
-          "type": "bits",
-          "labels": [
-            "E01 Temperature limit exceeded",
-            "E02 Overcurrent",
-            "E03 Internal fault",
-            "E04 Rotor blocked",
-            "E05 Overload / adjusted speed (warning)",
-            "E06 Supply voltage too high/low"
-          ]
-        },
-        { "field": "headM", "offset": 2, "type": "int16", "label": "Head", "unit": "m", "scale": 0.1, "decimals": 1 },
-        { "field": "flowM3h", "offset": 4, "type": "int16", "label": "Flow", "unit": "m3/h", "scale": 0.1, "decimals": 1 },
-        { "field": "speedRpm", "offset": 8, "type": "uint16", "label": "Speed", "unit": "rpm" },
-        { "field": "running", "offset": 9, "type": "bool", "label": "Running" },
-        { "field": "operatingHours", "offset": 10, "type": "int16", "label": "Operating hours", "unit": "h" },
-        { "field": "powerW", "offset": 12, "type": "int16", "label": "Power", "unit": "W" },
-        { "field": "loadPct", "offset": 14, "type": "uint16", "label": "Load", "unit": "%" }
-      ]
-    },
-    {
-      "key": "control",
-      "fc": 3,
-      "address": 2100,
-      "quantity": 3,
-      "decode": [
-        {
-          "field": "mode",
-          "offset": 0,
-          "type": "enum",
-          "label": "Operating mode",
-          "enum": {
-            "1": "Constant-pressure control",
-            "4": "Proportional-pressure control",
-            "8": "Eco mode",
-            "16": "Fixed-speed operation"
-          }
-        },
-        { "field": "setpointPct", "offset": 1, "type": "uint16", "label": "Setpoint", "unit": "%", "scale": 0.01, "decimals": 1 },
-        {
-          "field": "startStop",
-          "offset": 2,
-          "type": "enum",
-          "label": "Start/stop",
-          "enum": { "5": "stopped", "160": "running" }
-        }
-      ]
-    },
-    {
-      "key": "comms",
-      "fc": 3,
-      "address": 3000,
-      "quantity": 2,
-      "decode": [
-        {
-          "field": "baudRate",
-          "offset": 0,
-          "type": "enum",
-          "label": "Baud rate",
-          "enum": { "0": "9600", "3": "9600", "4": "19200" }
-        },
-        { "field": "modbusAddress", "offset": 1, "type": "uint16", "label": "Modbus address" }
-      ]
-    }
-  ],
-  "commands": {
-    "mode": {
-      "fc": 16,
-      "address": 2100,
-      "field": "mode",
-      "label": "Operating mode",
-      "allowed": [1, 4, 8, 16]
-    },
-    "setpoint": {
-      "fc": 16,
-      "address": 2101,
-      "field": "setpointPct",
-      "label": "Setpoint %",
-      "scale": 99.99,
-      "min": 0,
-      "max": 100
-    },
-    "start": { "fc": 16, "address": 2102, "value": 160, "label": "Start" },
-    "stop": { "fc": 16, "address": 2102, "value": 5, "label": "Stop" }
-  }
+  "source": "Calio 40-80 operating manual, table 22 (Modbus operating parameters)",
+  "device": {"unitId":17,"baud":19200,"databits":8,"parity":"even","stopbits":1,"maxGap":3,"writeFunction":"16"},
+  "registers": [
+    {"name":"errorVector","table":"holding","address":2000,"type":"hex"},
+    {"name":"errors","table":"holding","address":2000,"type":"flags","labels":["E01 Temperature limit exceeded","E02 Overcurrent","E03 Internal fault","E04 Rotor blocked","E05 Overload / adjusted speed (warning)","E06 Supply voltage too high/low"]},
+    {"name":"headM","label":"Head","table":"holding","address":2002,"type":"int16","scale":0.1,"decimals":1,"unit":"m"},
+    {"name":"flowM3h","label":"Flow","table":"holding","address":2004,"type":"int16","scale":0.1,"decimals":1,"unit":"m³/h"},
+    {"name":"speedRpm","label":"Speed","table":"holding","address":2008,"type":"uint16","unit":"rpm"},
+    {"name":"running","label":"Running","table":"holding","address":2009,"type":"bool"},
+    {"name":"operatingHours","label":"Operating hours","table":"holding","address":2010,"type":"int16","unit":"h"},
+    {"name":"powerW","label":"Power","table":"holding","address":2012,"type":"int16","unit":"W"},
+    {"name":"loadPct","label":"Load","table":"holding","address":2014,"type":"uint16","unit":"%"},
+    {"name":"mode","label":"Operating mode","table":"holding","address":2100,"type":"enum","enum":{"1":"Constant-pressure control","4":"Proportional-pressure control","8":"Eco mode","16":"Fixed-speed operation"},"access":"rw","allowed":[1,4,8,16]},
+    {"name":"setpointPct","label":"Setpoint","table":"holding","address":2101,"type":"uint16","scale":0.010001,"decimals":1,"unit":"%","access":"rw","min":0,"max":100},
+    {"name":"startStop","label":"Start/stop","table":"holding","address":2102,"type":"enum","enum":{"5":"stopped","160":"running"}},
+    {"name":"baudRate","label":"Baud rate","table":"holding","address":3000,"type":"enum","enum":{"0":"9600","3":"9600","4":"19200"}},
+    {"name":"modbusAddress","label":"Modbus address","table":"holding","address":3001,"type":"uint16"},
+    {"name":"start","label":"Start","table":"holding","address":2102,"type":"uint16","access":"w","value":160},
+    {"name":"stop","label":"Stop","table":"holding","address":2102,"type":"uint16","access":"w","value":5}
+  ]
 }

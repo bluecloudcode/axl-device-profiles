@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AXL device profile editor</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 "Helvetica Neue", Arial, sans-serif; background: #eee; color: #333; }
+  header { background: #24292f; color: #fff; padding: 8px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; }
+  button { font: inherit; padding: 3px 10px; border: 1px solid #888; background: #fff; border-radius: 3px; cursor: pointer; }
+  button.pri { background: #0070c0; border-color: #0070c0; color: #fff; }
+  header .sp { flex: 1; }
+  header small { color: #bbb; }
+  #msg { color: #ffd54f; }
+  .wrap { display: grid; grid-template-columns: 240px 1fr; gap: 12px; max-width: 1700px; margin: 0 auto; padding: 12px 16px 30px; align-items: start; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
+  aside, #editor, #submit { background: #fff; border: 1px solid #ccc; padding: 10px 12px; }
+  aside h2 { font-size: 13px; margin: 0 0 4px; }
+  aside h2:not(:first-child) { margin-top: 14px; }
+  aside .item { display: flex; gap: 4px; align-items: center; padding: 3px 4px; border-radius: 3px; cursor: pointer; }
+  aside .item:hover { background: #f1f1f1; }
+  aside .item.on { background: #fff3d6; }
+  aside .item span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  aside .item button { padding: 0 5px; font-size: 11px; }
+  .muted { color: #777; font-size: 12px; }
+  #submit { margin-top: 12px; border-top: 3px solid #0070c0; }
+  #submit h2 { font-size: 14px; margin: 0 0 6px; }
+  #submit ol { margin: 4px 0 8px 18px; padding: 0; }
+  #submit code { background: #f3f3f3; padding: 0 3px; word-break: break-all; }
+  .bad { color: #c62828; } .ok { color: #2e7d32; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AXL device profile editor</h1>
+  <button id="new" type="button">New</button>
+  <button id="open" type="button">Open file…</button>
+  <input id="file" type="file" accept=".json,application/json" hidden>
+  <button id="save" type="button">Download .json</button>
+  <button id="submitBtn" type="button" class="pri">Submit to catalog…</button>
+  <span id="msg"></span>
+  <span class="sp"></span>
+  <small>The editor runs in this page: your profile is only sent when you submit it yourself.</small>
+</header>
+<div class="wrap">
+  <aside>
+    <h2>Catalog</h2>
+    <div id="catalog" class="muted">loading…</div>
+    <h2>Drafts in this browser</h2>
+    <div id="drafts"></div>
+    <p class="muted">What you edit is kept here as a draft until you remove it. Download or submit it to keep it elsewhere.</p>
+  </aside>
+  <main>
+    <div id="editor"></div>
+    <div id="submit" hidden></div>
+  </main>
+</div>
+
+<!-- the runtime's own rules, then the editor -->
+<script src="output-value.js"></script>
+<script src="registers.js"></script>
+<script src="paste-rules.js"></script>
+<script src="profile-editor.js"></script>
+<script>
+(function () {
+  'use strict';
+  // the catalog this page belongs to: profiles are listed from it and submitted to it
+  var CATALOG = { repo: 'bluecloudcode/axl-device-profiles', branch: 'main' };
+  var RAW = 'https://raw.githubusercontent.com/' + CATALOG.repo + '/' + CATALOG.branch + '/';
+  var GITHUB = 'https://github.com/' + CATALOG.repo + '/';
+  var DRAFT = 'axl-profile-draft:';
+  var MAX_URL = 6000;                 // longer links than this are not reliable: copy and paste instead
+
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === 'text') e.textContent = attrs[k]; else if (k === 'class') e.className = attrs[k];
+      else if (k.indexOf('on') === 0) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]);
+    });
+    (kids || []).forEach(function (c) { if (c) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return e;
+  }
+  // a short note in the header; `stay` keeps it until the next one (for problems)
+  var say = function (t, stay) { $('msg').textContent = t; if (t && !stay) setTimeout(function () { if ($('msg').textContent === t) $('msg').textContent = ''; }, 6000); };
+  var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode, full */ } },
+    del: function (k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
+    keys: function () { try { return Object.keys(localStorage); } catch (e) { return []; } } };
+
+  var catalog = [], current = null;   // current: the id being edited (for the lists)
+  var ed = window.AxlProfileEditor.create($('editor'), { profile: null, onChange: function (p) {
+    // every edit is kept as a draft under the profile's id
+    if (p && p.id) { store.set(DRAFT + p.id, JSON.stringify(p)); current = p.id; renderDrafts(); }
+    $('submit').hidden = true;
+  } });
+
+  function load(p, note) {
+    ed.setProfile(p); current = p ? p.id : null; $('submit').hidden = true; renderCatalog(); renderDrafts();
+    var err = p ? ed.error() : null;
+    // a file that isn't a (valid) profile: say why, and keep saying it - the table may be empty
+    say((note || '') + (err ? ' - not a valid profile: ' + err : ''), !!err);
+  }
+
+  // ---- catalog (index.json of the repo, read from GitHub)
+  function renderCatalog() {
+    var box = $('catalog'); box.textContent = ''; box.className = '';
+    if (!catalog.length) { box.className = 'muted'; box.textContent = 'The catalog could not be read (offline?). You can still edit, open files and download.'; return; }
+    catalog.forEach(function (e) {
+      box.appendChild(el('div', { class: 'item' + (e.id === current ? ' on' : ''), title: e.description || '', onclick: function () {
+        fetch(/^https?:/.test(e.file) ? e.file : RAW + e.file, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+          .then(function (p) { load(p, 'Opened ' + e.id + ' from the catalog'); }, function (x) { say('Could not open ' + e.id + ': ' + x.message); });
+      } }, [el('span', { text: e.name || e.id }), el('small', { class: 'muted', text: e.vendor || '' })]));
+    });
+  }
+  fetch(RAW + 'index.json', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (idx) { catalog = Array.isArray(idx) ? idx : (idx.profiles || []); renderCatalog(); }, function () { catalog = []; renderCatalog(); });
+
+  // ---- drafts (this browser only)
+  function renderDrafts() {
+    var box = $('drafts'); box.textContent = '';
+    var ids = store.keys().filter(function (k) { return k.indexOf(DRAFT) === 0; }).map(function (k) { return k.slice(DRAFT.length); }).sort();
+    if (!ids.length) { box.appendChild(el('div', { class: 'muted', text: 'none' })); return; }
+    ids.forEach(function (id) {
+      box.appendChild(el('div', { class: 'item' + (id === current ? ' on' : ''), onclick: function () {
+        var p; try { p = JSON.parse(store.get(DRAFT + id)); } catch (e) { p = null; }
+        if (p) load(p, 'Opened the draft ' + id);
+      } }, [el('span', { text: id }), el('button', { type: 'button', title: 'remove this draft', text: '✕', onclick: function (ev) {
+        ev.stopPropagation();
+        if (confirm('Remove the draft "' + id + '" from this browser?')) { store.del(DRAFT + id); if (current === id) current = null; renderDrafts(); }
+      } })]));
+    });
+  }
+  renderDrafts();
+
+  // ---- files
+  $('new').addEventListener('click', function () { load(null, 'New profile'); });
+  $('open').addEventListener('click', function () { $('file').click(); });
+  $('file').addEventListener('change', function () {
+    var f = this.files && this.files[0]; if (!f) return;
+    var rd = new FileReader();
+    rd.onload = function () {
+      var p;
+      try { p = JSON.parse(String(rd.result)); } catch (e) { say('Not valid JSON: ' + e.message); return; }
+      if (!p || typeof p !== 'object' || Array.isArray(p)) { say('That file is not a profile.'); return; }
+      load(p, 'Opened ' + f.name);
+    };
+    rd.readAsText(f);
+    this.value = '';
+  });
+  function fileName(p) { return String(p.id || 'profile').replace(/[^A-Za-z0-9._-]/g, '_') + '.json'; }
+  function text(p) { return JSON.stringify(p, null, 2) + '\n'; }
+  $('save').addEventListener('click', function () {
+    var err = ed.error();
+    if (err && !confirm('The profile is not valid yet:\n\n' + err + '\n\nDownload it anyway?')) return;
+    var p = ed.getProfile();
+    var a = el('a', { href: URL.createObjectURL(new Blob([text(p)], { type: 'application/json' })), download: fileName(p) });
+    document.body.appendChild(a); a.click(); a.remove();
+    say('Downloaded ' + fileName(p));
+  });
+
+  // ---- submit to the catalog: GitHub's own editor, with the file filled in. No token here:
+  // you sign in at GitHub, and commit or - without write access - GitHub makes a pull request.
+  function copy(t) {
+    return (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { return true; }, function () { return false; });
+  }
+  $('submitBtn').addEventListener('click', function () {
+    var box = $('submit'); box.textContent = ''; box.hidden = false;
+    var err = ed.error();
+    if (err) { box.appendChild(el('h2', { text: 'Submit to the catalog' })); box.appendChild(el('div', { class: 'bad', text: 'Not yet: the profile is not valid - ' + err })); return; }
+    var p = ed.getProfile(), path = 'profiles/' + fileName(p), body = text(p);
+    var exists = catalog.some(function (e) { return e.id === p.id; });
+    var link = GITHUB + 'new/' + CATALOG.branch + '?filename=' + encodeURIComponent(path) + '&value=' + encodeURIComponent(body);
+    var fits = !exists && link.length <= MAX_URL;
+    var open = exists ? GITHUB + 'edit/' + CATALOG.branch + '/' + path : (fits ? link : GITHUB + 'new/' + CATALOG.branch + '?filename=' + encodeURIComponent(path));
+    var note = el('span', { class: 'ok' });
+    box.appendChild(el('h2', { text: (exists ? 'Update "' : 'Add "') + p.id + (exists ? '" in the catalog' : '" to the catalog') }));
+    box.appendChild(el('div', { class: 'ok', text: '✓ the profile is valid (the same rules as Node-RED and the catalog\'s own check)' }));
+    var steps = el('ol');
+    if (fits) {
+      steps.appendChild(el('li', { text: 'Open GitHub: its editor opens with the file name and the profile filled in.' }));
+    } else {
+      steps.appendChild(el('li', {}, ['Copy the profile (button below)', exists ? '.' : ': it is too long to pass in a link.']));
+      steps.appendChild(el('li', {}, ['Open GitHub: ', exists ? 'the editor opens on the existing file - select everything in it and paste.' : 'the editor opens with the file name filled in - paste into it.']));
+    }
+    steps.appendChild(el('li', { text: 'Sign in to GitHub if asked, describe the change and press "Commit changes" or "Propose changes" (GitHub makes a pull request when you can\'t write to the catalog).' }));
+    steps.appendChild(el('li', { text: 'The catalog checks the file and adds it to its list by itself: nothing else to edit.' }));
+    box.appendChild(steps);
+    box.appendChild(el('div', {}, [
+      fits ? null : el('button', { type: 'button', text: 'Copy the profile', onclick: function () { copy(body).then(function (ok) { note.textContent = ok ? ' copied' : ' copying is blocked here: use Download .json and upload the file on GitHub'; }); } }),
+      ' ', el('button', { type: 'button', class: 'pri', text: 'Open GitHub', onclick: function () { window.open(open, '_blank', 'noopener'); } }), note
+    ]));
+    box.appendChild(el('p', { class: 'muted' }, ['File in the catalog: ', el('code', { text: CATALOG.repo + '/' + path })]));
+    box.scrollIntoView({ block: 'nearest' });
+  });
+})();
+</script>
+</body>
+</html>

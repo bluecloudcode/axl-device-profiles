@@ -1,35 +1,15 @@
 {
+  "format": 2,
   "id": "XY-MD02",
-  "name": "XY-MD02 temperature / humidity",
+  "name": "XY-MD02 temp / hum",
   "vendor": "generic",
-  "version": "1.0.0",
+  "model": "XY-MD02 (SHT20)",
+  "version": "2.0.0",
   "description": "SHT20-based temperature + humidity sensor (Modbus-RTU).",
-  "reads": [
-    {
-      "key": "b0",
-      "fc": 4,
-      "address": 1,
-      "quantity": 2,
-      "decode": [
-        {
-          "field": "tempc",
-          "offset": 0,
-          "type": "int16",
-          "label": "Temp",
-          "unit": "C",
-          "scale": 0.1,
-          "decimals": 2
-        },
-        {
-          "field": "hump",
-          "offset": 1,
-          "type": "uint16",
-          "label": "Hum",
-          "unit": "%",
-          "scale": 0.1,
-          "decimals": 2
-        }
-      ]
-    }
+  "source": "checked on a device 2026-11-27 (temperature and humidity); serial settings as the device was delivered",
+  "device": {"unitId":1,"baud":9600,"databits":8,"parity":"none","stopbits":1},
+  "registers": [
+    {"name":"tempc","label":"Temp","table":"input","address":1,"type":"int16","scale":0.1,"decimals":1,"unit":"°C"},
+    {"name":"hump","label":"Hum","table":"input","address":2,"type":"uint16","scale":0.1,"decimals":1,"unit":"%"}
   ]
 }
