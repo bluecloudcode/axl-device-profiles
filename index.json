@@ -25,11 +25,9 @@
     {
       "id": "XY-MD02",
       "name": "XY-MD02 temp / hum",
-      "vendor": "generic",
-      "model": "XY-MD02 (SHT20)",
       "version": "2.0.0",
       "description": "SHT20-based temperature + humidity sensor (Modbus-RTU).",
-      "registers": 2,
+      "registers": 5,
       "file": "profiles/XY-MD02.json"
     }
   ]
