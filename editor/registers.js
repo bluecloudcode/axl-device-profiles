@@ -330,6 +330,23 @@ function buildWrite(profile, name, payload) {
         limited ? { limited: limited } : {});
 }
 
+// what a user interface needs to offer a write: a command button, on/off, a list of the
+// enum's values, or a number with its limits
+function writeControl(r) {
+    const type = typeOf(r);
+    if (r.value !== undefined) return { kind: 'command' };
+    if (TABLES[r.table].bit || type === 'bool') return { kind: 'bool' };
+    if (type === 'enum' && isObj(r.enum) && Object.keys(r.enum).length) {
+        const codes = Object.keys(r.enum).map(Number).filter((c) => !r.allowed || r.allowed.indexOf(c) >= 0);
+        return { kind: 'enum', options: codes.map((c) => ({ value: c, label: String(r.enum[c]) })) };
+    }
+    const w = { kind: 'number' };
+    if (r.min !== undefined) w.min = r.min;
+    if (r.max !== undefined) w.max = r.max;
+    if (r.allowed) w.allowed = r.allowed;
+    return w;
+}
+
 // ------------------------------------------------------------------ for the device node
 // what a register offers as a channel: in (read), inout (read + write), out (write only)
 function channelsOf(profile) {
@@ -337,7 +354,9 @@ function channelsOf(profile) {
     (profile.registers || []).forEach((r) => {
         const a = accessOf(r);
         if (a === 'r' && !r.label) return;                         // in the state only
-        out.push({ channel: r.name, label: r.label || r.name, unit: r.unit || '', dir: a === 'r' ? 'in' : a === 'rw' ? 'inout' : 'out', writable: a !== 'r' });
+        const ch = { channel: r.name, label: r.label || r.name, unit: r.unit || '', dir: a === 'r' ? 'in' : a === 'rw' ? 'inout' : 'out', writable: a !== 'r' };
+        if (a !== 'r') ch.write = writeControl(r);
+        out.push(ch);
     });
     return out;
 }
