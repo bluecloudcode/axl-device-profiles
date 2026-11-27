@@ -9,6 +9,8 @@
 //           targets(),                -> Promise<[{ id, label }]> devices to try on
 //           read(profile, targetId),  -> Promise<{ results, refused }> (by read-plan key)
 //           write(profile, targetId, name, value) -> Promise<{ input, limited? }>
+//           sources(),                -> Promise<[{ id, label }]> existing profiles to start from
+//           loadSource(id)            -> Promise<profile>
 //       },
 //       onChange(profile, error)      after every edit
 //   });
@@ -90,7 +92,8 @@
             sel: -1, addrMode: 'wire', view: 'table',
             raw: {},                    // test values: 'table:address' -> word | bit
             refused: {},                // read-plan key -> reason (from the device)
-            targets: [], target: '', tryMsg: '', tryBusy: false
+            targets: [], target: '', tryMsg: '', tryBusy: false,
+            sources: [], srcMsg: ''     // existing profiles to start from
         };
         if (!st.p.device || typeof st.p.device !== 'object') st.p.device = {};
         if (!Array.isArray(st.p.registers)) st.p.registers = [];
@@ -158,8 +161,30 @@
         function toolbar(err) {
             const tabs = el('span', { class: 'axl-pe-seg' }, [['table', 'Registers'], ['paste', 'Paste from data sheet'], ['json', 'JSON']].map((v) =>
                 el('button', { type: 'button', class: st.view === v[0] ? 'on' : '', text: v[1], onclick: function () { st.view = v[0]; render(); } })));
-            return el('div', { class: 'axl-pe-bar' }, [tabs,
+            return el('div', { class: 'axl-pe-bar' }, [tabs, startFrom(),
                 el('span', { class: err ? 'axl-pe-bad' : 'axl-pe-ok', text: err ? '✕ ' + err : '✓ valid · ' + st.p.registers.length + ' register(s)' })]);
+        }
+        // start from an existing profile (local store, catalog): everything is copied, under
+        // a new id - the profile it came from is not changed
+        function startFrom() {
+            if (!host.loadSource || !st.sources.length) return st.srcMsg ? el('span', { class: 'axl-pe-bad', text: st.srcMsg }) : null;
+            const sel = select([['', 'Start from an existing profile…']].concat(st.sources.map((x) => [x.id, x.label])), '', function (id) {
+                const src = st.sources.find((x) => x.id === id);
+                if (!src) return;
+                if (st.p.registers.length && !root.confirm('Replace what is in the editor by a copy of "' + src.label + '"?')) { render(); return; }
+                st.srcMsg = '';
+                host.loadSource(id).then(function (p) {
+                    const copy = JSON.parse(JSON.stringify(p));
+                    const taken = st.sources.map((x) => x.profileId);
+                    let nid = String(copy.id || 'profile') + '-copy', n = 2;
+                    while (taken.indexOf(nid) >= 0) nid = String(copy.id) + '-copy' + (n++);
+                    copy.id = nid; if (copy.name) copy.name = copy.name + ' (copy)';
+                    st.p = copy; if (!st.p.device || typeof st.p.device !== 'object') st.p.device = {}; if (!Array.isArray(st.p.registers)) st.p.registers = [];
+                    st.sel = -1; st.raw = {}; st.refused = {}; st.view = 'table';
+                    changed();
+                }, function (e) { st.srcMsg = 'could not open "' + src.label + '": ' + ((e && e.message) || e); render(); });
+            });
+            return el('span', {}, [sel, st.srcMsg ? el('span', { class: 'axl-pe-bad', text: ' ' + st.srcMsg }) : null]);
         }
 
         function field(label, control, hint) {
@@ -514,6 +539,7 @@
             return el('div', {}, out);
         }
 
+        if (host.sources) host.sources().then(function (l) { st.sources = l || []; render(); }, function () { /* no list: the editor works without */ });
         if (host.targets) host.targets().then(function (t) { st.targets = t || []; if (st.targets.length === 1) st.target = st.targets[0].id; render(); }, function () { /* no targets */ });
         render();
         return {

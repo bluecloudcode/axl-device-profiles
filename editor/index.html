@@ -91,7 +91,14 @@
     keys: function () { try { return Object.keys(localStorage); } catch (e) { return []; } } };
 
   var catalog = [], current = null;   // current: the id being edited (for the lists)
-  var ed = window.AxlProfileEditor.create($('editor'), { profile: null, onChange: function (p) {
+  function fetchJson(url) { return fetch(url, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); }
+  var catalogReady = fetchJson(RAW + 'index.json').then(function (idx) { return Array.isArray(idx) ? idx : (idx.profiles || []); }, function () { return []; });
+  // "Start from an existing profile" in the editor: the catalog's profiles, copied under a new id
+  var host = {
+    sources: function () { return catalogReady.then(function (l) { return l.map(function (e) { return { id: e.file, profileId: e.id, label: 'catalog · ' + (e.name || e.id) }; }); }); },
+    loadSource: function (file) { return fetchJson(/^https?:/.test(file) ? file : RAW + file); }
+  };
+  var ed = window.AxlProfileEditor.create($('editor'), { profile: null, host: host, onChange: function (p) {
     // every edit is kept as a draft under the profile's id
     if (p && p.id) { store.set(DRAFT + p.id, JSON.stringify(p)); current = p.id; renderDrafts(); }
     $('submit').hidden = true;
@@ -110,13 +117,12 @@
     if (!catalog.length) { box.className = 'muted'; box.textContent = 'The catalog could not be read (offline?). You can still edit, open files and download.'; return; }
     catalog.forEach(function (e) {
       box.appendChild(el('div', { class: 'item' + (e.id === current ? ' on' : ''), title: e.description || '', onclick: function () {
-        fetch(/^https?:/.test(e.file) ? e.file : RAW + e.file, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        fetchJson(/^https?:/.test(e.file) ? e.file : RAW + e.file)
           .then(function (p) { load(p, 'Opened ' + e.id + ' from the catalog'); }, function (x) { say('Could not open ' + e.id + ': ' + x.message); });
       } }, [el('span', { text: e.name || e.id }), el('small', { class: 'muted', text: e.vendor || '' })]));
     });
   }
-  fetch(RAW + 'index.json', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(function (idx) { catalog = Array.isArray(idx) ? idx : (idx.profiles || []); renderCatalog(); }, function () { catalog = []; renderCatalog(); });
+  catalogReady.then(function (l) { catalog = l; renderCatalog(); });
 
   // ---- drafts (this browser only)
   function renderDrafts() {
