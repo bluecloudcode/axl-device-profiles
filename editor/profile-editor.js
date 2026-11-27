@@ -515,21 +515,42 @@
             box.appendChild(el('b', { text: (exists ? 'Update "' : 'Add "') + p.id + (exists ? '" in the catalog' : '" to the catalog') }));
             box.appendChild(el('div', { class: 'axl-pe-ok', text: '✓ the profile is valid (the same rules as Node-RED and the catalog\'s own check)' }));
             const steps = el('ol');
-            if (fits) steps.appendChild(el('li', { text: 'Open GitHub: its editor opens with the file name and the profile filled in.' }));
+            if (fits) steps.appendChild(el('li', { text: 'Press the button: GitHub\'s editor opens with the file name and the profile filled in.' }));
             else {
-                steps.appendChild(el('li', { text: 'Copy the profile (button below)' + (exists ? '.' : ': it is too long to pass in a link.') }));
-                steps.appendChild(el('li', { text: 'Open GitHub: ' + (exists ? 'the editor opens on the existing file - select everything in it and paste.' : 'the editor opens with the file name filled in - paste into it.') }));
+                // GitHub takes content from a link only for a NEW file that is short enough: here
+                // the profile travels on the clipboard
+                steps.appendChild(el('li', { text: 'Press the button: the profile is copied, and GitHub\'s editor opens ' + (exists ? 'on the file as it is in the catalog now - your changes are not in it yet.' : 'with the file name filled in (the profile is too long to pass in a link).') }));
+                steps.appendChild(el('li', { text: 'In GitHub\'s editor: click in the file text, ' + (exists ? 'select everything (Ctrl+A) and paste (Ctrl+V): your version replaces the old one.' : 'and paste (Ctrl+V).') }));
             }
             steps.appendChild(el('li', { text: 'Sign in to GitHub if asked, describe the change and press "Commit changes" or "Propose changes" (GitHub makes a pull request when you can\'t write to the catalog).' }));
             steps.appendChild(el('li', { text: 'The catalog checks the file and adds it to its list by itself: nothing else to edit.' }));
             box.appendChild(steps);
+            // copy: the clipboard API (needs https or localhost), else the old way through a text box
+            const copyText = function () {
+                const nav = root.navigator;
+                if (nav && nav.clipboard && nav.clipboard.writeText) return nav.clipboard.writeText(body).then(function () { return true; }, function () { return oldCopy(); });
+                return Promise.resolve(oldCopy());
+            };
+            const oldCopy = function () {
+                try {
+                    const ta = el('textarea'); ta.value = body; box.appendChild(ta); ta.select();
+                    const ok = document.execCommand && document.execCommand('copy');
+                    box.removeChild(ta);
+                    return !!ok;
+                } catch (e) { return false; }
+            };
+            const go = function () { root.open(open, '_blank', 'noopener'); };
             box.appendChild(el('div', { class: 'axl-pe-bar' }, [
-                fits ? null : el('button', { type: 'button', text: 'Copy the profile', onclick: function () {
-                    const nav = root.navigator;
-                    (nav && nav.clipboard ? nav.clipboard.writeText(body) : Promise.reject()).then(function () { note.textContent = 'copied'; },
-                        function () { note.className = 'axl-pe-bad'; note.textContent = 'copying is blocked here: take the text from the JSON tab'; });
-                } }),
-                el('button', { type: 'button', class: 'axl-pe-pri', text: 'Open GitHub', onclick: function () { root.open(open, '_blank', 'noopener'); } }), note
+                fits ? el('button', { type: 'button', class: 'axl-pe-pri', text: 'Open GitHub', onclick: go })
+                    : el('button', { type: 'button', class: 'axl-pe-pri', text: 'Copy the profile and open GitHub', onclick: function () {
+                        copyText().then(function (ok) {
+                            note.className = ok ? 'axl-pe-ok' : 'axl-pe-bad';
+                            note.textContent = ok ? 'copied - now paste it in GitHub\'s editor' + (exists ? ' over the old text (Ctrl+A, Ctrl+V)' : ' (Ctrl+V)')
+                                : 'copying is blocked in this browser: copy the text from the JSON tab, then paste it in GitHub\'s editor';
+                            go();
+                        });
+                    } }),
+                note
             ]));
             box.appendChild(el('div', { class: 'axl-pe-muted', text: 'File in the catalog: ' + cat.repo + '/' + path + '. The profile in the editor is submitted as it is now - also when it is not saved yet.' }));
             return box;
