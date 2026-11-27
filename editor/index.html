@@ -16,7 +16,7 @@
   #msg { color: #ffd54f; }
   .wrap { display: grid; grid-template-columns: 240px 1fr; gap: 12px; max-width: 1700px; margin: 0 auto; padding: 12px 16px 30px; align-items: start; }
   @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
-  aside, #editor, #submit { background: #fff; border: 1px solid #ccc; padding: 10px 12px; }
+  aside, #editor { background: #fff; border: 1px solid #ccc; padding: 10px 12px; }
   aside h2 { font-size: 13px; margin: 0 0 4px; }
   aside h2:not(:first-child) { margin-top: 14px; }
   aside .item { display: flex; gap: 4px; align-items: center; padding: 3px 4px; border-radius: 3px; cursor: pointer; }
@@ -25,10 +25,6 @@
   aside .item span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   aside .item button { padding: 0 5px; font-size: 11px; }
   .muted { color: #777; font-size: 12px; }
-  #submit { margin-top: 12px; border-top: 3px solid #0070c0; }
-  #submit h2 { font-size: 14px; margin: 0 0 6px; }
-  #submit ol { margin: 4px 0 8px 18px; padding: 0; }
-  #submit code { background: #f3f3f3; padding: 0 3px; word-break: break-all; }
   .bad { color: #c62828; } .ok { color: #2e7d32; }
 </style>
 </head>
@@ -54,7 +50,6 @@
   </aside>
   <main>
     <div id="editor"></div>
-    <div id="submit" hidden></div>
   </main>
 </div>
 
@@ -69,9 +64,7 @@
   // the catalog this page belongs to: profiles are listed from it and submitted to it
   var CATALOG = { repo: 'bluecloudcode/axl-device-profiles', branch: 'main' };
   var RAW = 'https://raw.githubusercontent.com/' + CATALOG.repo + '/' + CATALOG.branch + '/';
-  var GITHUB = 'https://github.com/' + CATALOG.repo + '/';
   var DRAFT = 'axl-profile-draft:';
-  var MAX_URL = 6000;                 // longer links than this are not reliable: copy and paste instead
 
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, attrs, kids) {
@@ -96,16 +89,17 @@
   // "Start from an existing profile" in the editor: the catalog's profiles, copied under a new id
   var host = {
     sources: function () { return catalogReady.then(function (l) { return l.map(function (e) { return { id: e.file, profileId: e.id, label: 'catalog · ' + (e.name || e.id) }; }); }); },
-    loadSource: function (file) { return fetchJson(/^https?:/.test(file) ? file : RAW + file); }
+    loadSource: function (file) { return fetchJson(/^https?:/.test(file) ? file : RAW + file); },
+    // where "Submit to catalog" goes, and what is in it already (an update instead of a new file)
+    catalog: function () { return catalogReady.then(function (l) { return { repo: CATALOG.repo, branch: CATALOG.branch, ids: l.map(function (e) { return e.id; }) }; }); }
   };
   var ed = window.AxlProfileEditor.create($('editor'), { profile: null, host: host, onChange: function (p) {
     // every edit is kept as a draft under the profile's id
     if (p && p.id) { store.set(DRAFT + p.id, JSON.stringify(p)); current = p.id; renderDrafts(); }
-    $('submit').hidden = true;
   } });
 
   function load(p, note) {
-    ed.setProfile(p); current = p ? p.id : null; $('submit').hidden = true; renderCatalog(); renderDrafts();
+    ed.setProfile(p); current = p ? p.id : null; renderCatalog(); renderDrafts();
     var err = p ? ed.error() : null;
     // a file that isn't a (valid) profile: say why, and keep saying it - the table may be empty
     say((note || '') + (err ? ' - not a valid profile: ' + err : ''), !!err);
@@ -167,40 +161,8 @@
     say('Downloaded ' + fileName(p));
   });
 
-  // ---- submit to the catalog: GitHub's own editor, with the file filled in. No token here:
-  // you sign in at GitHub, and commit or - without write access - GitHub makes a pull request.
-  function copy(t) {
-    return (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { return true; }, function () { return false; });
-  }
-  $('submitBtn').addEventListener('click', function () {
-    var box = $('submit'); box.textContent = ''; box.hidden = false;
-    var err = ed.error();
-    if (err) { box.appendChild(el('h2', { text: 'Submit to the catalog' })); box.appendChild(el('div', { class: 'bad', text: 'Not yet: the profile is not valid - ' + err })); return; }
-    var p = ed.getProfile(), path = 'profiles/' + fileName(p), body = text(p);
-    var exists = catalog.some(function (e) { return e.id === p.id; });
-    var link = GITHUB + 'new/' + CATALOG.branch + '?filename=' + encodeURIComponent(path) + '&value=' + encodeURIComponent(body);
-    var fits = !exists && link.length <= MAX_URL;
-    var open = exists ? GITHUB + 'edit/' + CATALOG.branch + '/' + path : (fits ? link : GITHUB + 'new/' + CATALOG.branch + '?filename=' + encodeURIComponent(path));
-    var note = el('span', { class: 'ok' });
-    box.appendChild(el('h2', { text: (exists ? 'Update "' : 'Add "') + p.id + (exists ? '" in the catalog' : '" to the catalog') }));
-    box.appendChild(el('div', { class: 'ok', text: '✓ the profile is valid (the same rules as Node-RED and the catalog\'s own check)' }));
-    var steps = el('ol');
-    if (fits) {
-      steps.appendChild(el('li', { text: 'Open GitHub: its editor opens with the file name and the profile filled in.' }));
-    } else {
-      steps.appendChild(el('li', {}, ['Copy the profile (button below)', exists ? '.' : ': it is too long to pass in a link.']));
-      steps.appendChild(el('li', {}, ['Open GitHub: ', exists ? 'the editor opens on the existing file - select everything in it and paste.' : 'the editor opens with the file name filled in - paste into it.']));
-    }
-    steps.appendChild(el('li', { text: 'Sign in to GitHub if asked, describe the change and press "Commit changes" or "Propose changes" (GitHub makes a pull request when you can\'t write to the catalog).' }));
-    steps.appendChild(el('li', { text: 'The catalog checks the file and adds it to its list by itself: nothing else to edit.' }));
-    box.appendChild(steps);
-    box.appendChild(el('div', {}, [
-      fits ? null : el('button', { type: 'button', text: 'Copy the profile', onclick: function () { copy(body).then(function (ok) { note.textContent = ok ? ' copied' : ' copying is blocked here: use Download .json and upload the file on GitHub'; }); } }),
-      ' ', el('button', { type: 'button', class: 'pri', text: 'Open GitHub', onclick: function () { window.open(open, '_blank', 'noopener'); } }), note
-    ]));
-    box.appendChild(el('p', { class: 'muted' }, ['File in the catalog: ', el('code', { text: CATALOG.repo + '/' + path })]));
-    box.scrollIntoView({ block: 'nearest' });
-  });
+  // ---- submit to the catalog: the editor's own step ("Submit to catalog" tab)
+  $('submitBtn').addEventListener('click', function () { ed.show('submit'); });
 })();
 </script>
 </body>

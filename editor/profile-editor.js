@@ -11,6 +11,8 @@
 //           write(profile, targetId, name, value) -> Promise<{ input, limited? }>
 //           sources(),                -> Promise<[{ id, label }]> existing profiles to start from
 //           loadSource(id)            -> Promise<profile>
+//           catalog()                 -> Promise<{ repo, branch, ids }> the GitHub catalog a
+//                                        profile can be submitted to (ids: what it holds)
 //       },
 //       onChange(profile, error)      after every edit
 //   });
@@ -93,7 +95,8 @@
             raw: {},                    // test values: 'table:address' -> word | bit
             refused: {},                // read-plan key -> reason (from the device)
             targets: [], target: '', tryMsg: '', tryBusy: false,
-            sources: [], srcMsg: ''     // existing profiles to start from
+            sources: [], srcMsg: '',    // existing profiles to start from
+            catalog: null               // { repo, branch, ids }: where "Submit to catalog" goes
         };
         if (!st.p.device || typeof st.p.device !== 'object') st.p.device = {};
         if (!Array.isArray(st.p.registers)) st.p.registers = [];
@@ -153,13 +156,15 @@
             rootEl.appendChild(toolbar(err));
             if (st.view === 'json') { rootEl.appendChild(jsonView()); return; }
             if (st.view === 'paste') { rootEl.appendChild(pasteView()); return; }
+            if (st.view === 'submit') { rootEl.appendChild(submitView()); return; }
             rootEl.appendChild(header());
             rootEl.appendChild(tablePart(err));
             if (st.sel >= 0 && st.p.registers[st.sel]) rootEl.appendChild(detail(st.p.registers[st.sel]));
         }
 
         function toolbar(err) {
-            const tabs = el('span', { class: 'axl-pe-seg' }, [['table', 'Registers'], ['paste', 'Paste from data sheet'], ['json', 'JSON']].map((v) =>
+            const views = [['table', 'Registers'], ['paste', 'Paste from data sheet'], ['json', 'JSON']].concat(st.catalog ? [['submit', 'Submit to catalog']] : []);
+            const tabs = el('span', { class: 'axl-pe-seg' }, views.map((v) =>
                 el('button', { type: 'button', class: st.view === v[0] ? 'on' : '', text: v[1], onclick: function () { st.view = v[0]; render(); } })));
             return el('div', { class: 'axl-pe-bar' }, [tabs, startFrom(),
                 el('span', { class: err ? 'axl-pe-bad' : 'axl-pe-ok', text: err ? '✕ ' + err : '✓ valid · ' + st.p.registers.length + ' register(s)' })]);
@@ -450,6 +455,44 @@
             return el('div', {}, [el('div', { class: 'axl-pe-muted', text: 'The profile as it is saved. Edits here are taken over when you leave the field.' }), msg, ta]);
         }
 
+        // --- submit to the catalog on GitHub: GitHub's own editor, with the file filled in.
+        // No token here: the user signs in at GitHub, and commits or - without write access -
+        // GitHub makes a pull request. Too long for a link, or already in the catalog: copy
+        // the profile and paste it there.
+        function submitView() {
+            const cat = st.catalog, err = error();
+            const box = el('div', { class: 'axl-pe-submit' });
+            if (err) { box.appendChild(el('b', { text: 'Submit to the catalog' })); box.appendChild(el('div', { class: 'axl-pe-bad', text: 'Not yet: the profile is not valid - ' + err })); return box; }
+            const p = cleaned(), file = String(p.id).replace(/[^A-Za-z0-9._-]/g, '_') + '.json', path = 'profiles/' + file;
+            const body = JSON.stringify(p, null, 2) + '\n', gh = 'https://github.com/' + cat.repo + '/';
+            const exists = (cat.ids || []).indexOf(p.id) >= 0;
+            const link = gh + 'new/' + cat.branch + '?filename=' + encodeURIComponent(path) + '&value=' + encodeURIComponent(body);
+            const fits = !exists && link.length <= 6000;      // longer links are not reliable
+            const open = exists ? gh + 'edit/' + cat.branch + '/' + path : (fits ? link : gh + 'new/' + cat.branch + '?filename=' + encodeURIComponent(path));
+            const note = el('span', { class: 'axl-pe-ok' });
+            box.appendChild(el('b', { text: (exists ? 'Update "' : 'Add "') + p.id + (exists ? '" in the catalog' : '" to the catalog') }));
+            box.appendChild(el('div', { class: 'axl-pe-ok', text: '✓ the profile is valid (the same rules as Node-RED and the catalog\'s own check)' }));
+            const steps = el('ol');
+            if (fits) steps.appendChild(el('li', { text: 'Open GitHub: its editor opens with the file name and the profile filled in.' }));
+            else {
+                steps.appendChild(el('li', { text: 'Copy the profile (button below)' + (exists ? '.' : ': it is too long to pass in a link.') }));
+                steps.appendChild(el('li', { text: 'Open GitHub: ' + (exists ? 'the editor opens on the existing file - select everything in it and paste.' : 'the editor opens with the file name filled in - paste into it.') }));
+            }
+            steps.appendChild(el('li', { text: 'Sign in to GitHub if asked, describe the change and press "Commit changes" or "Propose changes" (GitHub makes a pull request when you can\'t write to the catalog).' }));
+            steps.appendChild(el('li', { text: 'The catalog checks the file and adds it to its list by itself: nothing else to edit.' }));
+            box.appendChild(steps);
+            box.appendChild(el('div', { class: 'axl-pe-bar' }, [
+                fits ? null : el('button', { type: 'button', text: 'Copy the profile', onclick: function () {
+                    const nav = root.navigator;
+                    (nav && nav.clipboard ? nav.clipboard.writeText(body) : Promise.reject()).then(function () { note.textContent = 'copied'; },
+                        function () { note.className = 'axl-pe-bad'; note.textContent = 'copying is blocked here: take the text from the JSON tab'; });
+                } }),
+                el('button', { type: 'button', class: 'axl-pe-pri', text: 'Open GitHub', onclick: function () { root.open(open, '_blank', 'noopener'); } }), note
+            ]));
+            box.appendChild(el('div', { class: 'axl-pe-muted', text: 'File in the catalog: ' + cat.repo + '/' + path + '. The profile in the editor is submitted as it is now - also when it is not saved yet.' }));
+            return box;
+        }
+
         // --- paste a register table from a data sheet (lib/paste-rules.js)
         const paste = { text: '', style: 'auto', table: 'holding', roles: null, res: null, rows: [] };
         function runPaste(keepRoles) {
@@ -539,6 +582,7 @@
             return el('div', {}, out);
         }
 
+        if (host.catalog) Promise.resolve(host.catalog()).then(function (cat) { st.catalog = cat && cat.repo ? cat : null; render(); }, function () { /* no catalog: no submit */ });
         if (host.sources) host.sources().then(function (l) { st.sources = l || []; render(); }, function () { /* no list: the editor works without */ });
         if (host.targets) host.targets().then(function (t) { st.targets = t || []; if (st.targets.length === 1) st.target = st.targets[0].id; render(); }, function () { /* no targets */ });
         render();
@@ -546,6 +590,7 @@
             getProfile: cleaned, error: error,
             setProfile: function (p) { st.p = JSON.parse(JSON.stringify(p || BLANK)); if (!st.p.device) st.p.device = {}; if (!Array.isArray(st.p.registers)) st.p.registers = []; st.sel = -1; st.raw = {}; st.refused = {}; render(); },
             destroy: function () { clear(container); },
+            show: function (view) { if (view !== 'submit' || st.catalog) { st.view = view; render(); } },
             _state: st, _paste: paste, _runPaste: runPaste          // for tests
         };
     }
@@ -596,7 +641,9 @@
             '.axl-pe-json{height:60vh}',
             '.axl-pe-paste{height:180px;white-space:pre}',
             '.axl-pe-note{background:#fffbe6;border:1px solid #f0e0a0;padding:5px 8px;margin:6px 0}',
-            '.axl-pe-sug{display:block;font-weight:normal;margin:0}'
+            '.axl-pe-sug{display:block;font-weight:normal;margin:0}',
+            '.axl-pe-submit{border:1px solid var(--pe-line);border-top:3px solid #0070c0;padding:8px 12px;background:#fff}',
+            '.axl-pe-submit ol{margin:6px 0 8px 18px;padding:0}'
         ].join('\n');
         document.head.appendChild(el('style', { id: 'axl-pe-style', text: css }));
     }
