@@ -52,9 +52,11 @@ The full description is in the package README; the schema is
 
 ## The editor
 
+**https://bluecloudcode.github.io/axl-device-profiles/editor/**
+
 `editor/index.html` is the same profile editor as in Node-RED, as a page that needs no
-server: open it from GitHub Pages (when enabled for this repo) or download the `editor`
-folder and open the file. It lists this catalog, keeps drafts in the browser, reads a
+server: open it at the address above (GitHub Pages), or download the `editor` folder and
+open the file. It lists this catalog, keeps drafts in the browser, reads a
 register table pasted from a data sheet, checks the decoding with raw values, and
 downloads the profile. It has no "Try on device": that needs Node-RED.
 
