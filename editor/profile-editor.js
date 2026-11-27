@@ -9,11 +9,14 @@
 //           targets(),                -> Promise<[{ id, label }]> devices to try on
 //           read(profile, targetId),  -> Promise<{ results, refused }> (by read-plan key)
 //           write(profile, targetId, name, value) -> Promise<{ input, limited? }>
-//           sources(),                -> Promise<[{ id, label }]> existing profiles to start from
+//           sources(),                -> Promise<[{ id, label, group?, name? }]> existing profiles
 //           loadSource(id)            -> Promise<profile>
 //           catalog()                 -> Promise<{ repo, branch, ids }> the GitHub catalog a
 //                                        profile can be submitted to (ids: what it holds)
 //       },
+//       showSources: true,            list the host's profiles in a panel on the left: click
+//                                     opens one, "copy" starts a new profile from it
+//                                     (without it: only a "Start from…" list in the bar)
 //       onChange(profile, error)      after every edit
 //   });
 //   ed.getProfile(), ed.error(), ed.setProfile(p), ed.destroy()
@@ -96,7 +99,8 @@
             refused: {},                // read-plan key -> reason (from the device)
             targets: [], target: '', tryMsg: '', tryBusy: false,
             sources: [], srcMsg: '',    // existing profiles to start from
-            catalog: null               // { repo, branch, ids }: where "Submit to catalog" goes
+            catalog: null,              // { repo, branch, ids }: where "Submit to catalog" goes
+            dirty: false, openId: opts.openId || null   // edited since it was opened; the source it was opened from
         };
         if (!st.p.device || typeof st.p.device !== 'object') st.p.device = {};
         if (!Array.isArray(st.p.registers)) st.p.registers = [];
@@ -115,7 +119,7 @@
             p.registers = (p.registers || []).map((r) => { const o = {}; Object.keys(r).forEach((k) => { if (r[k] !== '' && r[k] != null && !(k === 'access' && r[k] === 'r')) o[k] = r[k]; }); return o; });
             return p;
         }
-        function changed() { render(); if (opts.onChange) opts.onChange(cleaned(), error()); }
+        function changed() { st.dirty = true; render(); if (opts.onChange) opts.onChange(cleaned(), error()); }
 
         // --- test values -> decoded values, through the same engine as the runtime
         function decoded() {
@@ -153,13 +157,58 @@
         function render() {
             const err = error();
             clear(rootEl);
-            rootEl.appendChild(toolbar(err));
-            if (st.view === 'json') { rootEl.appendChild(jsonView()); return; }
-            if (st.view === 'paste') { rootEl.appendChild(pasteView()); return; }
-            if (st.view === 'submit') { rootEl.appendChild(submitView()); return; }
-            rootEl.appendChild(header());
-            rootEl.appendChild(tablePart(err));
-            if (st.sel >= 0 && st.p.registers[st.sel]) rootEl.appendChild(detail(st.p.registers[st.sel]));
+            // with the profile list: [ list | editor ], else the editor alone
+            let main = rootEl;
+            if (opts.showSources && host.loadSource) {
+                main = el('div', { class: 'axl-pe-main' });
+                rootEl.appendChild(el('div', { class: 'axl-pe-cols' }, [sourcePanel(), main]));
+            }
+            main.appendChild(toolbar(err));
+            if (st.view === 'json') { main.appendChild(jsonView()); return; }
+            if (st.view === 'paste') { main.appendChild(pasteView()); return; }
+            if (st.view === 'submit') { main.appendChild(submitView()); return; }
+            main.appendChild(header());
+            main.appendChild(tablePart(err));
+            if (st.sel >= 0 && st.p.registers[st.sel]) main.appendChild(detail(st.p.registers[st.sel]));
+        }
+
+        // put a loaded profile into the editor: as it is, or as a copy under a new id
+        function take(p, asCopy, srcId) {
+            const copy = JSON.parse(JSON.stringify(p));
+            if (asCopy) {
+                const taken = st.sources.map((x) => x.profileId);
+                let nid = String(copy.id || 'profile') + '-copy', n = 2;
+                while (taken.indexOf(nid) >= 0) nid = String(copy.id) + '-copy' + (n++);
+                copy.id = nid; if (copy.name) copy.name = copy.name + ' (copy)';
+            }
+            st.p = copy; if (!st.p.device || typeof st.p.device !== 'object') st.p.device = {}; if (!Array.isArray(st.p.registers)) st.p.registers = [];
+            st.sel = -1; st.raw = {}; st.refused = {}; st.view = 'table'; st.srcMsg = '';
+            st.openId = asCopy ? null : srcId;
+            if (asCopy) changed(); else { st.dirty = false; render(); if (opts.onChange) opts.onChange(cleaned(), error()); }
+        }
+        function openSource(src, asCopy) {
+            const what = asCopy ? 'a copy of "' : '"';
+            if (st.dirty && !root.confirm('Replace what is in the editor by ' + what + (src.name || src.label) + '"? Changes that are not saved are lost.')) return;
+            host.loadSource(src.id).then(function (p) { take(p, asCopy, src.id); },
+                function (e) { st.srcMsg = 'could not open "' + (src.name || src.label) + '": ' + ((e && e.message) || e); render(); });
+        }
+        // the host's profiles, by group (installed, catalog): click = open, copy = start from it
+        function sourcePanel() {
+            const box = el('div', { class: 'axl-pe-side' });
+            const groups = [];
+            st.sources.forEach((x) => { const g = x.group || 'Profiles'; if (groups.indexOf(g) < 0) groups.push(g); });
+            if (!st.sources.length) box.appendChild(el('div', { class: 'axl-pe-muted', text: st.srcLoaded ? 'No profiles found.' : 'loading…' }));
+            groups.forEach((g) => {
+                box.appendChild(el('b', { text: g }));
+                st.sources.filter((x) => (x.group || 'Profiles') === g).forEach((x) => {
+                    box.appendChild(el('div', { class: 'axl-pe-item' + (x.id === st.openId ? ' on' : ''), title: 'open ' + (x.name || x.label), onclick: function () { openSource(x, false); } }, [
+                        el('span', { text: x.name || x.label }),
+                        el('button', { type: 'button', title: 'start a new profile from a copy of this one', text: 'copy', onclick: function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); openSource(x, true); } })
+                    ]));
+                });
+            });
+            if (st.srcMsg) box.appendChild(el('div', { class: 'axl-pe-bad', text: st.srcMsg }));
+            return box;
         }
 
         function toolbar(err) {
@@ -172,22 +221,15 @@
         // start from an existing profile (local store, catalog): everything is copied, under
         // a new id - the profile it came from is not changed
         function startFrom() {
+            if (opts.showSources) return null;                  // the panel on the left does this
             if (!host.loadSource || !st.sources.length) return st.srcMsg ? el('span', { class: 'axl-pe-bad', text: st.srcMsg }) : null;
             const sel = select([['', 'Start from an existing profile…']].concat(st.sources.map((x) => [x.id, x.label])), '', function (id) {
                 const src = st.sources.find((x) => x.id === id);
                 if (!src) return;
                 if (st.p.registers.length && !root.confirm('Replace what is in the editor by a copy of "' + src.label + '"?')) { render(); return; }
                 st.srcMsg = '';
-                host.loadSource(id).then(function (p) {
-                    const copy = JSON.parse(JSON.stringify(p));
-                    const taken = st.sources.map((x) => x.profileId);
-                    let nid = String(copy.id || 'profile') + '-copy', n = 2;
-                    while (taken.indexOf(nid) >= 0) nid = String(copy.id) + '-copy' + (n++);
-                    copy.id = nid; if (copy.name) copy.name = copy.name + ' (copy)';
-                    st.p = copy; if (!st.p.device || typeof st.p.device !== 'object') st.p.device = {}; if (!Array.isArray(st.p.registers)) st.p.registers = [];
-                    st.sel = -1; st.raw = {}; st.refused = {}; st.view = 'table';
-                    changed();
-                }, function (e) { st.srcMsg = 'could not open "' + src.label + '": ' + ((e && e.message) || e); render(); });
+                host.loadSource(id).then(function (p) { take(p, true, id); },
+                    function (e) { st.srcMsg = 'could not open "' + src.label + '": ' + ((e && e.message) || e); render(); });
             });
             return el('span', {}, [sel, st.srcMsg ? el('span', { class: 'axl-pe-bad', text: ' ' + st.srcMsg }) : null]);
         }
@@ -583,12 +625,15 @@
         }
 
         if (host.catalog) Promise.resolve(host.catalog()).then(function (cat) { st.catalog = cat && cat.repo ? cat : null; render(); }, function () { /* no catalog: no submit */ });
-        if (host.sources) host.sources().then(function (l) { st.sources = l || []; render(); }, function () { /* no list: the editor works without */ });
+        if (host.sources) host.sources().then(function (l) { st.sources = l || []; st.srcLoaded = true; render(); }, function () { st.srcLoaded = true; render(); });
         if (host.targets) host.targets().then(function (t) { st.targets = t || []; if (st.targets.length === 1) st.target = st.targets[0].id; render(); }, function () { /* no targets */ });
         render();
         return {
             getProfile: cleaned, error: error,
-            setProfile: function (p) { st.p = JSON.parse(JSON.stringify(p || BLANK)); if (!st.p.device) st.p.device = {}; if (!Array.isArray(st.p.registers)) st.p.registers = []; st.sel = -1; st.raw = {}; st.refused = {}; render(); },
+            setProfile: function (p) { st.p = JSON.parse(JSON.stringify(p || BLANK)); if (!st.p.device) st.p.device = {}; if (!Array.isArray(st.p.registers)) st.p.registers = []; st.sel = -1; st.raw = {}; st.refused = {}; st.dirty = false; st.openId = null; render(); },
+            saved: function () { st.dirty = false; },
+            openedFrom: function () { return st.openId; },      // the source id it was opened from (null: new or a copy)
+            reloadSources: function () { if (host.sources) host.sources().then(function (l) { st.sources = l || []; render(); }, function () {}); },
             destroy: function () { clear(container); },
             show: function (view) { if (view !== 'submit' || st.catalog) { st.view = view; render(); } },
             _state: st, _paste: paste, _runPaste: runPaste          // for tests
@@ -643,7 +688,17 @@
             '.axl-pe-note{background:#fffbe6;border:1px solid #f0e0a0;padding:5px 8px;margin:6px 0}',
             '.axl-pe-sug{display:block;font-weight:normal;margin:0}',
             '.axl-pe-submit{border:1px solid var(--pe-line);border-top:3px solid #0070c0;padding:8px 12px;background:#fff}',
-            '.axl-pe-submit ol{margin:6px 0 8px 18px;padding:0}'
+            '.axl-pe-submit ol{margin:6px 0 8px 18px;padding:0}',
+            '.axl-pe-cols{display:flex;gap:12px;align-items:flex-start}',
+            '.axl-pe-main{flex:1;min-width:0}',
+            '.axl-pe-side{flex:none;width:210px;border:1px solid var(--pe-line);background:#fafafa;padding:6px 8px;max-height:80vh;overflow:auto}',
+            '.axl-pe-side b{display:block;margin:6px 0 2px;font-size:12px}',
+            '.axl-pe-side b:first-child{margin-top:0}',
+            '.axl-pe-item{display:flex;gap:4px;align-items:center;padding:2px 4px;border-radius:3px;cursor:pointer}',
+            '.axl-pe-item:hover{background:#eee}',
+            '.axl-pe-item.on{background:#fff3d6}',
+            '.axl-pe-item span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+            '.axl-pe-item button{padding:0 5px;font-size:11px}'
         ].join('\n');
         document.head.appendChild(el('style', { id: 'axl-pe-style', text: css }));
     }
